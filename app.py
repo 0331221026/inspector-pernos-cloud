@@ -18,8 +18,8 @@ st.set_page_config(
 @st.cache_resource
 def init_supabase() -> Client | None:
     try:
-        url = st.secrets["SUPABASE_URL"]
-        key = st.secrets["SUPABASE_KEY"]
+        url = st.secrets["SUPABASE_URL"].strip().replace(" ", "")
+        key = st.secrets["SUPABASE_KEY"].strip().replace(" ", "")
         return create_client(url, key)
     except Exception:
         return None
@@ -51,7 +51,8 @@ def binarizar_imagen(img_rgb: Image.Image, modo: str, umbral: int) -> Image.Imag
     elif modo == "Canal G (Verde)":
         _, base, _ = img_rgb.split()
     elif modo == "Canal B (Azul)":
-        _, _, base = img_rgb.split()
+        _, _, b = img_rgb.split()
+        base = b
     else:
         base = img_rgb.convert("L")
     return base.point(lambda p: 255 if p >= umbral else 0)
@@ -79,7 +80,7 @@ def detectar_y_clasificar_pernos(
     areas = ndimage.sum(mascara, etiquetas, range(1, num_features + 1))
 
     bloques = []
-    for idx, (slc, area_val) in enumerate(zip(objetos, areas), start=1):
+    for slc, area_val in zip(objetos, areas):
         area = int(area_val)
         if slc is None or area < min_px:
             continue
@@ -319,7 +320,6 @@ with tab_inspeccion:
             })
             imagenes_procesadas[archivo.name] = img_render
 
-        # Métricas globales del lote subido
         tot_pernos = sum(r["total"] for r in resultados_batch)
         tot_peq = sum(r["peq"] for r in resultados_batch)
         tot_med = sum(r["med"] for r in resultados_batch)
@@ -332,7 +332,6 @@ with tab_inspeccion:
         m4.metric("🟠 Medianos", tot_med)
         m5.metric("🟢 Grandes", tot_gra)
 
-        # Botón de guardado en Supabase
         if st.button("☁️ Guardar todo este lote en Supabase", type="primary", use_container_width=True):
             with st.spinner("Enviando datos e inventario de pernos a Supabase..."):
                 ok = guardar_lote_en_supabase(
@@ -345,7 +344,6 @@ with tab_inspeccion:
 
         st.divider()
 
-        # Selector interactivo para explorar cada imagen del lote
         nombres_imgs = [r["archivo"] for r in resultados_batch]
         img_elegida = st.select_slider("Explorar imagen del lote:", options=nombres_imgs)
         res_actual = next(r for r in resultados_batch if r["archivo"] == img_elegida)
@@ -383,8 +381,15 @@ with tab_dashboard:
             if st.button("🔄 Actualizar datos"):
                 st.rerun()
 
-        resp_insp = supabase.table("inspecciones_lote").select("*").order("created_at", desc=True).execute()
-        resp_pernos = supabase.table("detalle_pernos").select("*").execute()
+        try:
+            resp_insp = supabase.table("inspecciones_lote").select("*").order("created_at", desc=True).execute()
+            resp_pernos = supabase.table("detalle_pernos").select("*").execute()
+        except Exception as exc:
+            st.error(
+                f"No se pudo conectar con Supabase. Verifica que `SUPABASE_URL` no tenga espacios y "
+                f"que tu proyecto en Supabase esté activo (no pausado).\n\nDetalle técnico: {exc}"
+            )
+            st.stop()
 
         df_insp = pd.DataFrame(resp_insp.data)
         df_pernos = pd.DataFrame(resp_pernos.data)
@@ -392,7 +397,6 @@ with tab_dashboard:
         if df_insp.empty:
             st.info("Aún no hay inspecciones guardadas en Supabase. Analiza un lote en la pestaña 1 y guárdalo.")
         else:
-            # Filtro por lote
             lotes_disp = ["Todos"] + sorted(df_insp["lote_nombre"].unique().tolist())
             lote_filtro = st.selectbox("Filtrar por lote:", lotes_disp)
 
@@ -404,7 +408,6 @@ with tab_dashboard:
                 df_insp_f = df_insp.copy()
                 df_pernos_f = df_pernos.copy()
 
-            # KPIs principales
             k1, k2, k3, k4, k5 = st.columns(5)
             k1.metric("Imágenes Procesadas", len(df_insp_f))
             k2.metric("Total Pernos Registrados", int(df_insp_f["total_pernos"].sum()))
@@ -414,7 +417,6 @@ with tab_dashboard:
 
             st.divider()
 
-            # Gráficos del Dashboard
             g1, g2 = st.columns(2)
             with g1:
                 df_pie = pd.DataFrame({
